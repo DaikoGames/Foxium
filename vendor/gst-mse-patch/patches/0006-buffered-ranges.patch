@@ -1,0 +1,34 @@
+--- a/gst-libs/gst/mse/gstmediasourcetrackbuffer.c
++++ b/gst-libs/gst/mse/gstmediasourcetrackbuffer.c
+@@ -262,7 +262,15 @@
+ 
+   GstMediaSourceRange *range = &acc->current_range;
+ 
+-  if (range->end == 0 || start <= (range->end + (GST_SECOND / 100))) {
++  if (range->end == 0) {
++    // The first sample of the buffer also fixes the start of the range, so a
++    // buffer whose leading data was removed does not report a range that
++    // begins at zero anyway.
++    range->start = start;
++    range->end = end;
++    return TRUE;
++  }
++  if (start <= (range->end + (GST_SECOND / 100))) {
+     range->end = end;
+     return TRUE;
+   }
+--- a/gst-libs/gst/mse/gstmediasourcesamplemap.c
++++ b/gst-libs/gst/mse/gstmediasourcesamplemap.c
+@@ -226,6 +226,12 @@
+   GST_TRACE_OBJECT (self, "remove range [%" GST_TIMEP_FORMAT ",%"
+       GST_TIMEP_FORMAT ")", &start_time, &end_time);
+ 
++  // A range that ends before the sample it starts in covers no buffered data,
++  // so nothing is removed and the range that follows is untouched.
++  if (GST_CLOCK_TIME_IS_VALID (start_time) && latest <= start_time) {
++    return 0;
++  }
++
+   GList *to_remove = NULL;
+   // The end iterator is a place to stop, not a sample: g_sequence_get() on
+   // it is a critical and g_sequence_iter_next() returns it again, so a loop

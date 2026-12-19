@@ -1,0 +1,32 @@
+msesrc computes its ready state from the samples of its source buffers. The
+computation starts with an assertion that the media source is attached:
+
+    update_ready_state_for_sample: assertion
+    'GST_IS_MEDIA_SOURCE (self->media_source)' failed
+
+Samples still arrive in the window where the media source is detached: the
+page keeps appending while the player goes to READY, and the last data of a
+source buffer reaches the element it was linked to. There is no ready state to
+compute then, so the function must return. The 1.24 branch of GStreamer makes
+the same check under its media source lock; 1.24.2 has no lock and asserts
+instead. Measured in the app before this patch: 816 assertion lines during one
+YouTube playback.
+
+--- a/gst-libs/gst/mse/gstmsesrc.c
++++ b/gst-libs/gst/mse/gstmsesrc.c
+@@ -1370,7 +1378,14 @@
+ static void
+ update_ready_state_for_sample (GstMseSrc * self)
+ {
+-  g_return_if_fail (GST_IS_MEDIA_SOURCE (self->media_source));
++  // Samples can still arrive after the media source was detached: the page
++  // keeps appending while the pipeline goes to READY, and a source buffer of
++  // an older media source delivers its last data to the element it was linked
++  // to. There is no ready state to compute then. The 1.24 branch checks the
++  // same condition under its media source lock.
++  if (!GST_IS_MEDIA_SOURCE (self->media_source)) {
++    return;
++  }
+   g_return_if_fail (self->ready_state >= GST_MSE_SRC_READY_STATE_HAVE_METADATA);
+ 
+   if (has_enough_data (self)) {

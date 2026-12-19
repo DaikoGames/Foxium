@@ -1,0 +1,49 @@
+--- a/gst-libs/gst/mse/gstsourcebuffer.c
++++ b/gst-libs/gst/mse/gstsourcebuffer.c
+@@ -211,6 +211,7 @@
+ static void call_active_state_changed (GstSourceBuffer * self);
+ 
+ static inline gboolean is_removed (GstSourceBuffer * self);
++static gsize compute_total_size_unlocked (GstSourceBuffer * self);
+ static void reset_parser_state (GstSourceBuffer * self);
+ static void append_error (GstSourceBuffer * self);
+ 
+@@ -1391,6 +1392,38 @@
+     GstClockTime end, GError ** error)
+ {
+   g_return_val_if_fail (GST_IS_SOURCE_BUFFER (self), FALSE);
++
++  if (is_removed (self)) {
++    g_set_error (error, GST_MEDIA_SOURCE_ERROR,
++        GST_MEDIA_SOURCE_ERROR_INVALID_STATE, "source buffer is removed");
++    return FALSE;
++  }
++
++  if (is_updating (self)) {
++    g_set_error (error, GST_MEDIA_SOURCE_ERROR,
++        GST_MEDIA_SOURCE_ERROR_INVALID_STATE,
++        "source buffer is still updating");
++    return FALSE;
++  }
++
++  // A range with no timeline in it removes nothing, as the specification says.
++  if (!GST_CLOCK_TIME_IS_VALID (start) || !GST_CLOCK_TIME_IS_VALID (end) ||
++      start >= end)
++    return TRUE;
++
++  GST_DEBUG_OBJECT (self, "removing [%" GST_TIMEP_FORMAT ", %" GST_TIMEP_FORMAT
++      ")", &start, &end);
++
++  GST_OBJECT_LOCK (self);
++  GHashTableIter iter;
++  g_hash_table_iter_init (&iter, self->track_buffers);
++  for (gpointer value; g_hash_table_iter_next (&iter, NULL, &value);) {
++    GstMediaSourceTrackBuffer *buffer = value;
++    gst_media_source_track_buffer_remove_range (buffer, start, end);
++  }
++  self->size = compute_total_size_unlocked (self);
++  GST_OBJECT_UNLOCK (self);
++
+   return TRUE;
+ }
+ 

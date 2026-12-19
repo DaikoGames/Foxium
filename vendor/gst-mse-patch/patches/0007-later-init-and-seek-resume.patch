@@ -1,0 +1,139 @@
+diff -ruN base/gst-plugins-bad-1.24.2/gst-libs/gst/mse/gstmediasourcetrackbuffer.c /home/david/Dokumente/OwnBrowser/Foxium/vendor/gst-mse-patch/.cache/gst-plugins-bad-1.24.2/gst-libs/gst/mse/gstmediasourcetrackbuffer.c
+--- a/gst-libs/gst/mse/gstmediasourcetrackbuffer.c
++++ b/gst-libs/gst/mse/gstmediasourcetrackbuffer.c
+@@ -50,6 +50,10 @@
+ 
+   guint32 master_cookie;
+ 
++  // Counts wake-ups that are not caused by new data, so a waiting feed task
++  // can return without waiting for its deadline.
++  guint32 wake;
++
+   GCond new_data_cond;
+   GMutex new_data_mutex;
+ };
+@@ -109,6 +113,7 @@
+   self->samples = gst_media_source_sample_map_new ();
+   self->eos = FALSE;
+   self->master_cookie = 0;
++  self->wake = 0;
+   timestamps_init (&self->timestamps, FALSE);
+   g_cond_init (&self->new_data_cond);
+   g_mutex_init (&self->new_data_mutex);
+@@ -181,6 +186,18 @@
+   return size;
+ }
+ 
++// Wakes a feed task that waits for new data. This is not new data: the task
++// must look at its own cancellation flag and stop when it was cancelled.
++void
++gst_media_source_track_buffer_wake (GstMediaSourceTrackBuffer * self)
++{
++  g_return_if_fail (GST_IS_MEDIA_SOURCE_TRACK_BUFFER (self));
++  NEW_DATA_LOCK (self);
++  self->wake++;
++  NEW_DATA_SIGNAL (self);
++  NEW_DATA_UNLOCK (self);
++}
++
+ void
+ gst_media_source_track_buffer_clear (GstMediaSourceTrackBuffer * self)
+ {
+@@ -222,7 +239,9 @@
+     gint64 deadline)
+ {
+   NEW_DATA_LOCK (self);
+-  while (!is_eos (self) && NEW_DATA_WAIT_UNTIL (self, deadline)) {
++  guint32 wake = self->wake;
++  while (!is_eos (self) && self->wake == wake &&
++      NEW_DATA_WAIT_UNTIL (self, deadline)) {
+     /* wait */
+   }
+   NEW_DATA_UNLOCK (self);
+diff -ruN base/gst-plugins-bad-1.24.2/gst-libs/gst/mse/gstmediasourcetrackbuffer-private.h /home/david/Dokumente/OwnBrowser/Foxium/vendor/gst-mse-patch/.cache/gst-plugins-bad-1.24.2/gst-libs/gst/mse/gstmediasourcetrackbuffer-private.h
+--- a/gst-libs/gst/mse/gstmediasourcetrackbuffer-private.h
++++ b/gst-libs/gst/mse/gstmediasourcetrackbuffer-private.h
+@@ -89,6 +89,9 @@
+     GstMediaSourceTrackBuffer * self, gint64 deadline);
+ 
+ GST_MSE_PRIVATE
++void gst_media_source_track_buffer_wake (GstMediaSourceTrackBuffer * self);
++
++GST_MSE_PRIVATE
+ gsize gst_media_source_track_buffer_get_storage_size (
+     GstMediaSourceTrackBuffer * self);
+ 
+diff -ruN base/gst-plugins-bad-1.24.2/gst-libs/gst/mse/gstsourcebuffer.c /home/david/Dokumente/OwnBrowser/Foxium/vendor/gst-mse-patch/.cache/gst-plugins-bad-1.24.2/gst-libs/gst/mse/gstsourcebuffer.c
+--- a/gst-libs/gst/mse/gstsourcebuffer.c
++++ b/gst-libs/gst/mse/gstsourcebuffer.c
+@@ -705,6 +705,13 @@
+   g_hash_table_insert (self->track_buffers, track, buf);
+   GST_DEBUG_OBJECT (self, "added track buffer for track %s", id);
+ 
++  // A track that is added by a later initialization segment needs the append
++  // mode of this source buffer as well, so its timestamps start at the append
++  // window offset like the tracks of the first segment.
++  gst_media_source_track_buffer_process_init_segment (buf,
++      self->append_mode == GST_SOURCE_BUFFER_APPEND_MODE_SEQUENCE);
++  gst_media_source_track_buffer_set_group_start (buf, self->timestamp_offset);
++
+   add_track_feed (track, buf, self);
+ }
+ 
+@@ -739,6 +746,10 @@
+   g_return_if_fail (feed != NULL);
+   gst_media_source_track_flush (feed->track);
+   g_atomic_int_set (&feed->cancelled, TRUE);
++  // The feed task waits for new data with a one second deadline. Waking it
++  // here lets it see `cancelled` and return at once, so a seek does not have
++  // to wait up to a second for the task to join.
++  gst_media_source_track_buffer_wake (feed->buffer);
+   gst_task_join (feed->task);
+ }
+ 
+@@ -851,21 +862,35 @@
+ 
+   GST_OBJECT_LOCK (self);
+ 
+-  if (!self->processed_init_segment) {
++  // Every initialization segment is processed, not only the first one. A page
++  // can send a new one to change the resolution or the codec configuration of
++  // a track, and tracks can be added after the first append. Tracks that
++  // already exist keep their buffered samples: add_track_buffer() matches
++  // tracks by their id and returns early for a known one.
++  gboolean first_init_segment = !self->processed_init_segment;
++  if (first_init_segment) {
+     GST_DEBUG_OBJECT (self, "processing first init segment");
+-
+-    GPtrArray *audio_tracks = gst_append_pipeline_get_audio_tracks (pipeline);
+-    GPtrArray *text_tracks = gst_append_pipeline_get_text_tracks (pipeline);
+-    GPtrArray *video_tracks = gst_append_pipeline_get_video_tracks (pipeline);
+-
+-    g_ptr_array_foreach (audio_tracks, (GFunc) add_track_buffer, self);
+-    g_ptr_array_foreach (text_tracks, (GFunc) add_track_buffer, self);
+-    g_ptr_array_foreach (video_tracks, (GFunc) add_track_buffer, self);
++  } else {
++    GST_DEBUG_OBJECT (self, "processing a later init segment");
+   }
+ 
++  GPtrArray *audio_tracks = gst_append_pipeline_get_audio_tracks (pipeline);
++  GPtrArray *text_tracks = gst_append_pipeline_get_text_tracks (pipeline);
++  GPtrArray *video_tracks = gst_append_pipeline_get_video_tracks (pipeline);
++
++  g_ptr_array_foreach (audio_tracks, (GFunc) add_track_buffer, self);
++  g_ptr_array_foreach (text_tracks, (GFunc) add_track_buffer, self);
++  g_ptr_array_foreach (video_tracks, (GFunc) add_track_buffer, self);
++
+   self->processed_init_segment = TRUE;
+ 
+-  update_track_buffer_modes (self);
++  // The modes of a track buffer are set when it is created. Only the buffers
++  // that were created before this first initialization segment still need
++  // them; re-applying them to existing buffers would reset the timeline of a
++  // buffer that already holds data.
++  if (first_init_segment) {
++    update_track_buffer_modes (self);
++  }
+ 
+   GST_OBJECT_UNLOCK (self);
+ 

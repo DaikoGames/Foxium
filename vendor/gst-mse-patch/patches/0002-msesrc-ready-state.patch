@@ -1,0 +1,48 @@
+msesrc raises its ready state to HAVE_METADATA only when *every* source buffer
+of the media source has an init segment. A page that adds its source buffers
+one after the other (YouTube: audio first, video a moment later) delivers
+samples of the ready buffer in that window. Those samples call
+update_ready_state_for_sample(), whose guard requires HAVE_METADATA, so the
+guard fails on every sample and the ready state update is skipped:
+
+    update_ready_state_for_sample: assertion
+    'self->ready_state >= GST_MSE_SRC_READY_STATE_HAVE_METADATA' failed
+
+The transition is wrong, not the guard. HAVE_METADATA means that the metadata
+of the media is known; one source buffer with an init segment already defines
+the streams that msesrc creates and starts to feed, so the state is ready at
+that point. With this patch the state is raised before the first sample can
+arrive, the guard holds, and the ready state is updated from the buffered
+data as intended.
+
+--- a/gst-libs/gst/mse/gstmsesrc.c
++++ b/gst-libs/gst/mse/gstmsesrc.c
+@@ -1261,16 +1261,24 @@
+   }
+   GstSourceBufferList *buffers = gst_media_source_get_source_buffers
+       (self->media_source);
+-  gboolean all_received_init_segment = TRUE;
+-  for (guint i = 0; all_received_init_segment; i++) {
++  // HAVE_METADATA means that the metadata of the media is known: it is true
++  // as soon as one source buffer has an init segment, because that buffer
++  // already defines the streams that msesrc creates. Waiting for *every*
++  // source buffer delays the transition for pages that add a second buffer
++  // (video after audio) later: samples of the ready buffer are delivered in
++  // that window, and their ready state update is refused by the guard in
++  // update_ready_state_for_sample(), which expects HAVE_METADATA.
++  gboolean any_received_init_segment = FALSE;
++  for (guint i = 0; !any_received_init_segment; i++) {
+     GstSourceBuffer *buf = gst_source_buffer_list_index (buffers, i);
+     if (buf == NULL) {
+       break;
+     }
+-    all_received_init_segment &= gst_source_buffer_has_init_segment (buf);
++    any_received_init_segment |= gst_source_buffer_has_init_segment (buf);
+     gst_object_unref (buf);
+   }
+-  if (!all_received_init_segment) {
++  gst_object_unref (buffers);
++  if (!any_received_init_segment) {
+     return;
+   }
+   set_ready_state (self, GST_MSE_SRC_READY_STATE_HAVE_METADATA);

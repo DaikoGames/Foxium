@@ -1,0 +1,32 @@
+The source buffer quota of the GStreamer MSE library is 16 MiB.
+
+Web players buffer more than that. YouTube keeps 30 to 60 seconds of video
+ahead of the play position; at 720p and above this is more than 16 MiB. A full
+buffer makes gst_source_buffer_append_buffer() fail with
+GST_MEDIA_SOURCE_ERROR_QUOTA_EXCEEDED ("buffer is full"). The page then reacts
+to the failed append: YouTube stops the player and reloads the stream, which
+looks like playback that stops after 10 to 20 seconds.
+
+The quota is a private constant with no public setter, so this patch raises it
+to 128 MiB. The library still evicts media more than 5 seconds behind the play
+position on every append, so the memory of a source buffer stays bounded by
+the quota.
+
+--- a/gst-libs/gst/mse/gstsourcebuffer.c
++++ b/gst-libs/gst/mse/gstsourcebuffer.c
+@@ -193,7 +193,14 @@
+   SourceBufferEvent event;
+ } SourceBufferEventItem;
+ 
+-#define DEFAULT_BUFFER_SIZE 1 << 24
++// The quota of one source buffer. It must hold what the page wants to buffer
++// ahead of the play position: web players such as YouTube buffer 30 to 60
++// seconds, which is more than the old 16 MiB for 720p and higher. A full
++// buffer makes gst_source_buffer_append_buffer() fail with
++// GST_MEDIA_SOURCE_ERROR_QUOTA_EXCEEDED, and the page reacts to the failed
++// append (usually by reloading the stream). 128 MiB keeps the memory bounded
++// and leaves room for a minute of high bitrate video plus audio.
++#define DEFAULT_BUFFER_SIZE 1 << 27
+ #define DEFAULT_APPEND_MODE GST_SOURCE_BUFFER_APPEND_MODE_SEGMENTS
+ 
+ static GParamSpec *properties[N_PROPS];

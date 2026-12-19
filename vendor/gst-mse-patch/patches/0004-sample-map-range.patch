@@ -1,0 +1,74 @@
+The sample map removal loops over the end iterator forever.
+
+`gst_media_source_sample_map_remove_range()` removes the samples between two
+timestamps. `GstSourceBuffer` calls it on every append that grows the buffer
+past the quota, to drop the media that is more than 5 s behind the play
+position.
+
+`find_sample_containing_dts()` returns the end iterator when it finds no
+sample. `GSequence` has one end iterator, `g_sequence_get()` on it is a GLib
+critical, and `g_sequence_iter_next()` on it returns the same iterator. The
+loop accepted the end iterator (`compare <= 0`), so it could never stop: each
+turn printed `g_sequence_get: assertion '!is_end (iter)' failed` and added one
+more entry to the removal list.
+
+Measured on YouTube: at 181 s of playback the critical loop started, position
+updates stopped, and the host printed 38.6 million lines (3.9 GB) until it was
+killed. The case is easy to reach: every sample older than the range end means
+the range ends at the end iterator. An empty map (no sample at all) starts at
+the end iterator too.
+
+The second change: `get_highest_end_time()` returned `GST_CLOCK_TIME_NONE` when
+the map had exactly one sample, because the only sample is also the begin
+iterator. It now checks for the end iterator, which is what "empty" means.
+
+`tests/run-sample-map-test.sh` drives both cases directly. Before this patch
+the first case stops with the critical under `G_DEBUG=fatal-criticals`; after
+it, all eight checks pass.
+
+--- a/gst-libs/gst/mse/gstmediasourcesamplemap.c
++++ b/gst-libs/gst/mse/gstmediasourcesamplemap.c
+@@ -206,10 +206,18 @@
+   g_return_val_if_fail (earliest <= latest, 0);
+ 
+   GSequenceIter *start_by_dts = find_sample_containing_dts (self, earliest);
++
++  // An empty map has the end iterator as its first iterator. There is
++  // nothing to remove, and g_sequence_get() must not see it.
++  if (g_sequence_iter_is_end (start_by_dts)) {
++    return 0;
++  }
++
+   GSequenceIter *end_by_dts = find_sample_containing_dts (self, latest);
+ 
+   GstSample *start = g_sequence_get (start_by_dts);
+-  GstSample *end = g_sequence_get (end_by_dts);
++  GstSample *end = g_sequence_iter_is_end (end_by_dts) ?
++      NULL : g_sequence_get (end_by_dts);
+ 
+   GstClockTime start_time =
+       start == NULL ? GST_CLOCK_TIME_NONE : sample_dts (start);
+@@ -219,7 +227,11 @@
+       GST_TIMEP_FORMAT ")", &start_time, &end_time);
+ 
+   GList *to_remove = NULL;
+-  while (g_sequence_iter_compare (start_by_dts, end_by_dts) < 1) {
++  // The end iterator is a place to stop, not a sample: g_sequence_get() on
++  // it is a critical and g_sequence_iter_next() returns it again, so a loop
++  // that accepts it never ends. Stop before the end iterator.
++  while (!g_sequence_iter_is_end (start_by_dts) &&
++      g_sequence_iter_compare (start_by_dts, end_by_dts) < 1) {
+     GstSample *sample = g_sequence_get (start_by_dts);
+     to_remove = g_list_prepend (to_remove, sample);
+     start_by_dts = g_sequence_iter_next (start_by_dts);
+@@ -261,7 +273,9 @@
+       GST_CLOCK_TIME_NONE);
+   GSequenceIter *iter = g_sequence_get_end_iter (self->samples_by_pts);
+   iter = g_sequence_iter_prev (iter);
+-  if (g_sequence_iter_is_begin (iter)) {
++  // The end iterator means the map is empty. A map with one sample has the
++  // begin iterator here, and that sample is the highest one.
++  if (g_sequence_iter_is_end (iter)) {
+     return GST_CLOCK_TIME_NONE;
+   }
+   GstSample *sample = g_sequence_get (iter);
