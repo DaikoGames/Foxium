@@ -1,0 +1,64 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+license = "MPL-2.0"
+
+[workspace.dependencies]
+anyhow = "1"
+dirs = "7.0"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+winit = "0.30"
+
+# A debug build of a browser carries a lot of code. Full debug info for every
+# dependency made `foxium` and `foxium-host` 1.5 GB each and `target/debug`
+# 125 GB. Keep line tables for Foxium's own crates, so a backtrace still names
+# the file and line, and no debug info for dependencies at all.
+[profile.dev]
+debug = "line-tables-only"
+
+# Servo's layout, style, script and net crates are unusably slow at opt-level 0
+# and they dominate page load. Optimise only the dependencies, so Foxium's own
+# crates stay at opt-level 0 with line tables.
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
+
+# The test profile inherits from dev; repeat the override for it explicitly.
+[profile.test]
+debug = "line-tables-only"
+
+[profile.test.package."*"]
+opt-level = 2
+debug = false
+
+# G4.7: Servo 0.8 has no requestIdleCallback. The two script crates are vendored
+# from crates.io 0.8.0 with one addition: Window.requestIdleCallback and
+# Window.cancelIdleCallback, with the IdleDeadline interface. Nothing else in
+# them is changed. Remove this patch when an upstream release has the API.
+[patch.crates-io]
+# G8.4: the vendored script crate also adds the clipboard checks Servo 0.8
+# leaves as TODO: `readText()` and `writeText()` reject without a transient
+# activation, and a refused clipboard read rejects with `NotAllowedError`
+# instead of resolving with an empty string. See docs/G8_M4_INVESTIGATION.md §6.
+# G8 M11 (Update 2): the embedder crate is vendored for one addition:
+# evaluating a script in an isolated JavaScript world of a WebView (one
+# content script global per extension and document) instead of the page global.
+servo = { path = "vendor/servo" }
+servo-script = { path = "vendor/servo-script" }
+servo-script-bindings = { path = "vendor/servo-script-bindings" }
+# G8.6: the network crate is vendored for one addition: `observer`, which hands
+# the embedder the response metadata Servo 0.8 already builds and then throws
+# away when its DevTools feature is off. Nothing else in it is changed, and no
+# request, response or decision passes through the observer.
+servo-net = { path = "vendor/servo-net" }
+# G4.10: the three media crates are vendored to add the Media Source Extensions
+# backend (GStreamer `msesrc`) to the player trait and the GStreamer player.
+# See docs/M2_G4_10_INVESTIGATION.md.
+servo-media = { path = "vendor/servo-media" }
+servo-media-player = { path = "vendor/servo-media-player" }
+servo-media-gstreamer = { path = "vendor/servo-media-gstreamer" }
