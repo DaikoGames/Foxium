@@ -1,8 +1,8 @@
 # Foxium
 
 Foxium is an independent Linux web browser written in Rust with Servo 0.8 and
-GTK 4. It is a work in progress. The source tree and the evidence documents in
-`docs/` record what works, what is partial, and what is still missing.
+GTK 4. It is a work in progress. This repository contains the minimal source
+tree needed to build and run Foxium.
 
 ## What is in the tree
 
@@ -19,9 +19,8 @@ GTK 4. It is a work in progress. The source tree and the evidence documents in
   targeting, background scripts, and a worker-like MV3 service worker.
 - Browser-wide and per-website sound mute without changing system sound.
 
-Extension support is partial. See `docs/EXTENSION_COEXISTENCE.md` and
-`docs/extension_update_5_results.md` for the exact limits. The next planned
-work is in `docs/UPDATE_PLAN.md`.
+Extension support is partial. The next planned work is in
+`docs/UPDATE_PLAN.md`.
 
 ## Build
 
@@ -59,13 +58,7 @@ XDG_CACHE_HOME=/tmp/foxium-test/cache \
 
 ## Documentation
 
-- `docs/AUDIO_MUTE_RESULTS.md` — browser and website mute.
 - `docs/UPDATE_PLAN.md` — planned update sequence and exit conditions.
-- `docs/G8_IMPLEMENTATION_ROADMAP.md` — engine and platform roadmap.
-- `docs/EXTENSION_COEXISTENCE.md` — extension architecture and remaining limits.
-- `docs/extension_update_5_results.md` — latest extension update.
-- `docs/FOXIUM_DEVELOPMENT_SAFETY.md` — rules for safe changes.
-- `docs/WORKFLOW.md` — build, test, and live-check workflow.
 
 ## License
 
