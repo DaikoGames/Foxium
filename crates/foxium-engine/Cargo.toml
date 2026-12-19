@@ -1,0 +1,59 @@
+[package]
+name = "foxium-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "foxium-host"
+path = "src/bin/foxium-host.rs"
+
+[features]
+default = ["engine-servo"]
+# The real engine. Can be turned off to build the host and the client alone.
+engine-servo = ["dep:servo", "dep:servo-media", "dep:euclid", "dep:rustls", "dep:net"]
+
+[dependencies]
+dirs.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+# The control protocol: typed, framed, bounded.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Process group, PDEATHSIG, peer credentials.
+libc = "0.2"
+winit.workspace = true
+# The host reparents its window into the GTK toplevel.
+x11-dl = "2.21"
+
+# `media-gstreamer` builds Servo's real media backend. Without it Servo links
+# the dummy backend, which accepts no media at all: every <video> and <audio>
+# stays at readyState 0. The feature needs the GStreamer development headers
+# (pkg-config: gstreamer-1.0, gstreamer-app-1.0, gstreamer-video-1.0,
+# gstreamer-play-1.0); see docs/M2_G4_3_RESULTS.md.
+# G8: `subtlecrypto`, `brotli-compression-stream` and `webgl` are part of
+# Servo's `default_web_features` group, which the default feature set does not
+# include. Without them `crypto.subtle`, the compression formats and WebGL are
+# absent from the product, although the code is in the engine. `webgpu` and
+# `webxr` stay off: they need their own backends. See
+# docs/G8_M2_INVESTIGATION.md for what the WebGL feature builds.
+servo-media = { version = "0.8", optional = true }
+servo = { version = "0.8", optional = true, features = [
+    "media-gstreamer",
+    "subtlecrypto",
+    "brotli-compression-stream",
+    "webgl",
+] }
+# G8.6: the patched network crate, for the response observer the host installs.
+net = { package = "servo-net", version = "0.8", optional = true }
+euclid = { version = "0.22", optional = true }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"], optional = true }
+# The header and status types of the answers the host makes itself (G5.6).
+http = "1"
+url = "2.5"
+
+[dev-dependencies]
+# G4.9 spike: drive GStreamer's `msesrc` from Rust to check the MSE backend
+# that is installed on this machine. Same versions as servo-media-gstreamer.
+gstreamer = "0.25"
+glib = "0.21"
