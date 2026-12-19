@@ -1,0 +1,42 @@
+[package]
+name = "foxium-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "foxium"
+path = "src/main.rs"
+
+[dependencies]
+# G2 used only the host, the protocol and the profile. G3 turns the Servo
+# feature on: `host::PageEvent` crosses the host module here, and the host
+# build must agree with this one.
+foxium-engine = { path = "../foxium-engine" }
+anyhow.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+url = "2.5"
+# The default download directory.
+dirs.workspace = true
+# `v4_6` gives `MenuButton::set_child`, which the ember menu button needs.
+gtk4 = { version = "0.9", features = ["v4_6"] }
+# The X11 surface id the engine host reparents its window into.
+gdk4-x11 = "0.9"
+# Host events cross from worker threads to the GTK loop without polling.
+async-channel = "2"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+ureq = { version = "3.6.0", features = ["rustls"] }
+# G5: decompression for ZIP extension archives. Already in the lock file as a
+# dependency of the engine, so no new download is needed.
+flate2 = "1"
+# G5.1: SHA-256 and RSA PKCS#1 verification for CRX3 packages, plus signing in
+# the tests. `ring` is already in the lock file (it comes with rustls).
+ring = "0.17"
+# G5.1: base64 for the digests in a Firefox XPI signature file.
+base64 = "0.22"
+# G6.4: SpiderMonkey of the browser's own, for an extension execution context
+# that is not a page. Same version as the vendored servo-script uses, so the
+# process links one libmozjs_sys.
+mozjs = "0.26"

@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
+  <title>Foxium mark</title>
+  <rect width="32" height="32" rx="9" fill="#000000"/>
+  <path d="M6.7 12.2 10.6 3.8 14.4 12.2Z" fill="#FFFFFF"/>
+  <path d="M17.6 12.2 21.4 3.8 25.3 12.2Z" fill="#FFFFFF"/>
+  <path d="M10.2 15 16 22.1 21.8 15" fill="none" stroke="#FFFFFF" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
